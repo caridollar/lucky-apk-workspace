@@ -7,7 +7,7 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.app"
+        applicationId "com.appx"
         minSdk 24
         targetSdk 34
         versionCode 1

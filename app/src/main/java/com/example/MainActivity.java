@@ -1,141 +1,287 @@
 package com.example;
 
-import android.Manifest;
-import android.content.pm.PackageManager;
-import android.media.MediaRecorder;
+import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
+import android.media.MediaPlayer;
 
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
 
-import java.io.File;
-import java.io.IOException;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import java.util.Random;
 
 public class MainActivity extends AppCompatActivity {
 
-    private Button btnRecord, btnStop;
-    private TextView tvStatus;
-    private MediaRecorder recorder;
-    private File outputFile;
-    private boolean recording = false;
+    private int playerHp = 100;
+    private int botHp = 100;
 
-    private final ActivityResultLauncher<String> micPermission =
-            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
-                if (granted) {
-                    startRec();
+    private boolean gameOver = false;
+
+    private TextView tvInfo;
+    private Button btnRestart;
+
+    private MediaPlayer punchSound;
+    private MediaPlayer hitSound;
+    private MediaPlayer koSound;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Random random = new Random();
+
+    private void vibrateHit() {
+        try {
+            Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+
+            if (vibrator != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(
+                        VibrationEffect.createOneShot(
+                            120,
+                            VibrationEffect.DEFAULT_AMPLITUDE
+                        )
+                    );
                 } else {
-                    Toast.makeText(this, "Izin mikrofon ditolak", Toast.LENGTH_SHORT).show();
+                    vibrator.vibrate(120);
                 }
-            });
+            }
+        } catch (Exception ignored) {
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
-        layout.setPadding(48, 48, 48, 48);
+        punchSound = MediaPlayer.create(this, R.raw.punch);
+        hitSound = MediaPlayer.create(this, R.raw.hit);
+        koSound = MediaPlayer.create(this, R.raw.ko);
 
-        tvStatus = new TextView(this);
-        tvStatus.setText("Siap merekam (.m4a)");
-        tvStatus.setGravity(Gravity.CENTER);
-        tvStatus.setPadding(0, 0, 0, 48);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(40, 40, 40, 40);
 
-        btnRecord = new Button(this);
-        btnRecord.setText("Rekam");
+        tvInfo = new TextView(this);
+        tvInfo.setTextSize(20f);
+        tvInfo.setGravity(Gravity.CENTER);
+        tvInfo.setText(getStatusText());
 
-        btnStop = new Button(this);
-        btnStop.setText("Stop");
-        btnStop.setEnabled(false);
+        Button btnLeft = new Button(this);
+        btnLeft.setText("TINJU KIRI");
 
-        layout.addView(tvStatus);
-        layout.addView(btnRecord);
-        layout.addView(btnStop);
-        setContentView(layout);
+        Button btnRight = new Button(this);
+        btnRight.setText("TINJU KANAN");
 
-        btnRecord.setOnClickListener(v -> {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED) {
-                startRec();
+        btnRestart = new Button(this);
+        btnRestart.setText("RESTART");
+        btnRestart.setVisibility(View.GONE);
+
+        btnRestart.setOnClickListener(v -> restartGame());
+
+        btnLeft.setOnClickListener(v -> playerPunch());
+        btnRight.setOnClickListener(v -> playerPunch());
+
+        root.addView(tvInfo);
+        root.addView(btnLeft);
+        root.addView(btnRight);
+        root.addView(btnRestart);
+
+        setContentView(root);
+    }
+
+    private void playerPunch() {
+
+        if (gameOver || playerHp <= 0 || botHp <= 0) {
+            return;
+        }
+
+        playPunch();
+
+        handler.postDelayed(() -> {
+
+            if (gameOver) return;
+
+            int dodgeChance;
+
+            if (botHp <= 20) {
+                dodgeChance = 70;
+            } else if (botHp <= 40) {
+                dodgeChance = 60;
+            } else if (botHp <= 60) {
+                dodgeChance = 50;
             } else {
-                micPermission.launch(Manifest.permission.RECORD_AUDIO);
+                dodgeChance = 40;
             }
-        });
 
-        btnStop.setOnClickListener(v -> stopRec());
+            boolean botDodged = random.nextInt(100) < dodgeChance;
+
+            if (!botDodged) {
+                botHp -= 10;
+
+                if (botHp < 0) {
+                    botHp = 0;
+                }
+
+                playHit();
+            }
+
+            if (botHp <= 0) {
+
+                gameOver = true;
+
+                playKo();
+
+                tvInfo.setText(
+                    "ANDA MENANG\n\n" + getStatusText()
+                );
+
+                tvInfo.announceForAccessibility("Anda menang");
+
+                btnRestart.setVisibility(View.VISIBLE);
+
+                return;
+            }
+
+             tvInfo.setText(getStatusText());
+
+            handler.postDelayed(() -> botAttack(), 700);
+
+        }, 250);
     }
 
-    private void startRec() {
-        if (recording) return;
+    private void botAttack() {
 
-        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date());
-        outputFile = new File(getExternalFilesDir(null), "REC_" + stamp + ".m4a");
+        if (gameOver || playerHp <= 0 || botHp <= 0) {
+            return;
+        }
 
-        recorder = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-                ? new MediaRecorder(this)
-                : new MediaRecorder();
+        playPunch();
 
-        recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-        recorder.setAudioEncodingBitRate(128000);
-        recorder.setAudioSamplingRate(44100);
-        recorder.setOutputFile(outputFile.getAbsolutePath());
+        handler.postDelayed(() -> {
 
+            if (gameOver) return;
+
+            int missChance;
+
+            if (botHp <= 20) {
+                missChance = 10;
+            } else if (botHp <= 40) {
+                missChance = 15;
+            } else {
+                missChance = 30;
+            }
+
+            boolean botMiss = random.nextInt(100) < missChance;
+
+            if (!botMiss) {
+
+                playerHp -= 10;
+
+                if (playerHp < 0) {
+                    playerHp = 0;
+                }
+
+                playHit();
+                vibrateHit();
+            }
+
+            if (playerHp <= 0) {
+
+                gameOver = true;
+
+                playKo();
+
+                tvInfo.setText(
+                    "BOT MENANG\n\n" + getStatusText()
+                );
+
+                tvInfo.announceForAccessibility("Bot menang");
+
+                btnRestart.setVisibility(View.VISIBLE);
+
+                return;
+            }
+
+            tvInfo.setText(getStatusText());
+
+        }, 250);
+    }
+
+    private void restartGame() {
+
+        handler.removeCallbacksAndMessages(null);
+
+        playerHp = 100;
+        botHp = 100;
+
+        gameOver = false;
+
+        tvInfo.setText(getStatusText());
+
+        btnRestart.setVisibility(View.GONE);
+    }
+
+    private String getStatusText() {
+        return "HP PLAYER : " + playerHp +
+               "\nHP BOT : " + botHp;
+    }
+
+    private void playPunch() {
         try {
-            recorder.prepare();
-            recorder.start();
-            recording = true;
-            btnRecord.setEnabled(false);
-            btnStop.setEnabled(true);
-            tvStatus.setText("Merekam: " + outputFile.getName());
-        } catch (IOException | IllegalStateException e) {
-            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-            releaseRec();
+            if (punchSound != null) {
+                punchSound.seekTo(0);
+                punchSound.start();
+            }
+        } catch (Exception ignored) {
         }
     }
 
-    private void stopRec() {
-        if (!recording) return;
+    private void playHit() {
         try {
-            recorder.stop();
-            tvStatus.setText("Tersimpan:\n" + outputFile.getAbsolutePath());
-        } catch (RuntimeException e) {
-            Toast.makeText(this, "Gagal menghentikan rekaman", Toast.LENGTH_SHORT).show();
-        } finally {
-            releaseRec();
-            recording = false;
-            btnRecord.setEnabled(true);
-            btnStop.setEnabled(false);
+            if (hitSound != null) {
+                hitSound.seekTo(0);
+                hitSound.start();
+            }
+        } catch (Exception ignored) {
         }
     }
 
-    private void releaseRec() {
-        if (recorder != null) {
-            try {
-                recorder.reset();
-                recorder.release();
-            } catch (Exception ignored) {
+    private void playKo() {
+        try {
+            if (koSound != null) {
+                koSound.seekTo(0);
+                koSound.start();
             }
-            recorder = null;
+        } catch (Exception ignored) {
         }
     }
 
     @Override
-    protected void onStop() {
-        super.onStop();
-        if (recording) stopRec();
-    }
+    protected void onDestroy() {
+        super.onDestroy();
+
+        handler.removeCallbacksAndMessages(null);
+
+        if (punchSound != null) {
+            punchSound.release();
+            punchSound = null;
+        }
+
+        if (hitSound != null) {
+            hitSound.release();
+            hitSound = null;
+        }
+
+        if (koSound != null) {
+            koSound.release();
+            koSound = null;
+        }
+     }
 }
