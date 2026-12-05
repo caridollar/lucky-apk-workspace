@@ -1,4 +1,4 @@
-package com.contoh.aplikasiku;
+package com.example;
 
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
