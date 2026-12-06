@@ -3,7 +3,6 @@ package com.example;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,96 +19,97 @@ import androidx.core.content.ContextCompat;
 
 import java.io.File;
 import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final int REQUEST_RECORD_AUDIO_PERMISSION = 200;
+    private static final int REQUEST_RECORD_AUDIO = 1001;
 
-    private Button btnRecord, btnStop, btnPlay;
-    private TextView tvStatus, tvFileInfo;
-
-    private MediaRecorder recorder;
-    private MediaPlayer player;
-    private File outputFile;
+    private MediaRecorder mediaRecorder;
     private boolean isRecording = false;
+    private File currentOutputFile;
+
+    private Button btnRecord;
+    private TextView tvStatus;
+    private TextView tvFilePath;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Siapkan lokasi penyimpanan file di direktori internal aplikasi (tidak butuh izin storage)
-        outputFile = new File(getExternalFilesDir(null), "rekaman_suara.m4a");
-
-        // Bangun UI secara programatik tanpa XML
-        buildUI();
-
-        // Cek dan minta izin mikrofon saat aplikasi dibuka
-        checkAndRequestMicPermission();
-    }
-
-    private void buildUI() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setBackgroundColor(Color.parseColor("#121212"));
-        int pad = dp(24);
-        root.setPadding(pad, pad * 2, pad, pad);
+        // UI Programmatic tanpa XML
+        LinearLayout rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.setGravity(Gravity.CENTER);
+        rootLayout.setPadding(48, 48, 48, 48);
+        rootLayout.setBackgroundColor(Color.parseColor("#121212"));
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText("Perekam Suara");
-        tvTitle.setTextColor(Color.WHITE);
         tvTitle.setTextSize(24f);
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setGravity(Gravity.CENTER);
 
         tvStatus = new TextView(this);
         tvStatus.setText("Status: Siap");
-        tvStatus.setTextColor(Color.parseColor("#A0E7A0"));
         tvStatus.setTextSize(16f);
-        tvStatus.setPadding(0, dp(16), 0, dp(8));
+        tvStatus.setTextColor(Color.parseColor("#BBBBBB"));
+        tvStatus.setGravity(Gravity.CENTER);
 
-        tvFileInfo = new TextView(this);
-        tvFileInfo.setText("File: belum ada rekaman");
-        tvFileInfo.setTextColor(Color.LTGRAY);
-        tvFileInfo.setTextSize(13f);
-        tvFileInfo.setPadding(0, 0, 0, dp(24));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        statusParams.topMargin = 24;
+        tvStatus.setLayoutParams(statusParams);
 
         btnRecord = new Button(this);
         btnRecord.setText("Mulai Rekam");
-        btnRecord.setBackgroundColor(Color.parseColor("#D32F2F"));
+        btnRecord.setTextSize(16f);
         btnRecord.setTextColor(Color.WHITE);
-
-        btnStop = new Button(this);
-        btnStop.setText("Stop Rekam");
-        btnStop.setEnabled(false);
-
-        btnPlay = new Button(this);
-        btnPlay.setText("Putar Rekaman");
-        btnPlay.setEnabled(false);
+        btnRecord.setBackgroundColor(Color.parseColor("#D32F2F"));
+        btnRecord.setPadding(64, 32, 64, 32);
 
         LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        btnParams.topMargin = 48;
+        btnRecord.setLayoutParams(btnParams);
+
+        tvFilePath = new TextView(this);
+        tvFilePath.setText("File: -");
+        tvFilePath.setTextSize(12f);
+        tvFilePath.setTextColor(Color.parseColor("#888888"));
+        tvFilePath.setGravity(Gravity.CENTER);
+
+        LinearLayout.LayoutParams pathParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        btnParams.setMargins(0, dp(8), 0, dp(8));
+        pathParams.topMargin = 48;
+        tvFilePath.setLayoutParams(pathParams);
 
-        root.addView(tvTitle);
-        root.addView(tvStatus);
-        root.addView(tvFileInfo);
-        root.addView(btnRecord, btnParams);
-        root.addView(btnStop, btnParams);
-        root.addView(btnPlay, btnParams);
+        rootLayout.addView(tvTitle);
+        rootLayout.addView(tvStatus);
+        rootLayout.addView(btnRecord);
+        rootLayout.addView(tvFilePath);
 
-        setContentView(root);
+        setContentView(rootLayout);
 
         btnRecord.setOnClickListener(v -> {
-            if (hasMicPermission()) {
-                startRecording();
+            if (!isRecording) {
+                if (hasMicPermission()) {
+                    startRecording();
+                } else {
+                    requestMicPermission();
+                }
             } else {
-                checkAndRequestMicPermission();
+                stopRecording();
             }
         });
-
-        btnStop.setOnClickListener(v -> stopRecording());
-        btnPlay.setOnClickListener(v -> playRecording());
     }
 
     private boolean hasMicPermission() {
@@ -117,14 +117,12 @@ public class MainActivity extends AppCompatActivity {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void checkAndRequestMicPermission() {
-        if (!hasMicPermission()) {
-            ActivityCompat.requestPermissions(
-                    this,
-                    new String[]{Manifest.permission.RECORD_AUDIO},
-                    REQUEST_RECORD_AUDIO_PERMISSION
-            );
-        }
+    private void requestMicPermission() {
+        ActivityCompat.requestPermissions(
+                this,
+                new String[]{Manifest.permission.RECORD_AUDIO},
+                REQUEST_RECORD_AUDIO
+        );
     }
 
     @Override
@@ -132,117 +130,82 @@ public class MainActivity extends AppCompatActivity {
                                            @NonNull String[] permissions,
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_RECORD_AUDIO_PERMISSION) {
+        if (requestCode == REQUEST_RECORD_AUDIO) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, "Izin mikrofon diberikan", Toast.LENGTH_SHORT).show();
+                startRecording();
             } else {
+                Toast.makeText(this, "Izin mikrofon ditolak, tidak bisa merekam", Toast.LENGTH_LONG).show();
                 tvStatus.setText("Status: Izin mikrofon ditolak");
-                Toast.makeText(this, "Mikrofon diperlukan untuk merekam suara", Toast.LENGTH_LONG).show();
             }
         }
     }
 
+    private File createOutputFile() {
+        File dir = getExternalFilesDir(null);
+        if (dir == null) {
+            dir = getFilesDir();
+        }
+        String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        // Catatan: MediaRecorder menghasilkan stream AAC/M4A; untuk MP3 asli perlu encoder LAME
+        return new File(dir, "REC_" + timestamp + ".mp3");
+    }
+
     private void startRecording() {
-        stopPlayingIfNeeded();
-        releaseRecorder();
+        currentOutputFile = createOutputFile();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            mediaRecorder = new MediaRecorder(this);
+        } else {
+            mediaRecorder = new MediaRecorder();
+        }
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                recorder = new MediaRecorder(this);
-            } else {
-                recorder = new MediaRecorder();
-            }
+            mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            mediaRecorder.setAudioSamplingRate(44100);
+            mediaRecorder.setAudioEncodingBitRate(128000);
+            mediaRecorder.setOutputFile(currentOutputFile.getAbsolutePath());
 
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioSamplingRate(44100);
-            recorder.setAudioEncodingBitRate(128000);
-            recorder.setOutputFile(outputFile.getAbsolutePath());
-
-            recorder.prepare();
-            recorder.start();
+            mediaRecorder.prepare();
+            mediaRecorder.start();
 
             isRecording = true;
-            btnRecord.setEnabled(false);
-            btnStop.setEnabled(true);
-            btnPlay.setEnabled(false);
+            btnRecord.setText("Stop Rekam");
+            btnRecord.setBackgroundColor(Color.parseColor("#424242"));
             tvStatus.setText("Status: Sedang merekam...");
-            tvStatus.setTextColor(Color.parseColor("#FF6B6B"));
-        } catch (IOException | RuntimeException e) {
+            tvFilePath.setText("File: " + currentOutputFile.getAbsolutePath());
+        } catch (IOException | IllegalStateException e) {
             releaseRecorder();
-            tvStatus.setText("Status: Gagal mulai merekam");
-            Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Gagal memulai rekaman: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            tvStatus.setText("Status: Error saat merekam");
         }
     }
 
     private void stopRecording() {
-        if (!isRecording || recorder == null) return;
-
-        try {
-            recorder.stop();
-        } catch (RuntimeException e) {
-            // Tangani kasus tombol stop ditekan terlalu cepat sebelum audio buffer siap
-            e.printStackTrace();
-        } finally {
+        if (mediaRecorder != null) {
+            try {
+                mediaRecorder.stop();
+            } catch (RuntimeException ignored) {
+                // Menangani kasus stop terlalu cepat sebelum recorder siap sepenuhnya
+            }
             releaseRecorder();
-            isRecording = false;
         }
 
-        btnRecord.setEnabled(true);
-        btnStop.setEnabled(false);
-        btnPlay.setEnabled(outputFile.exists() && outputFile.length() > 0);
-
+        isRecording = false;
+        btnRecord.setText("Mulai Rekam");
+        btnRecord.setBackgroundColor(Color.parseColor("#D32F2F"));
         tvStatus.setText("Status: Rekaman tersimpan");
-        tvStatus.setTextColor(Color.parseColor("#A0E7A0"));
-        tvFileInfo.setText("File: " + outputFile.getName() + " (" + (outputFile.length() / 1024) + " KB)");
-    }
-
-    private void playRecording() {
-        if (!outputFile.exists()) return;
-        stopPlayingIfNeeded();
-
-        player = new MediaPlayer();
-        try {
-            player.setDataSource(outputFile.getAbsolutePath());
-            player.prepare();
-            player.start();
-
-            tvStatus.setText("Status: Memutar rekaman...");
-            btnPlay.setEnabled(false);
-
-            player.setOnCompletionListener(mp -> {
-                tvStatus.setText("Status: Selesai diputar");
-                btnPlay.setEnabled(true);
-                stopPlayingIfNeeded();
-            });
-        } catch (IOException | RuntimeException e) {
-            stopPlayingIfNeeded();
-            btnPlay.setEnabled(true);
-            Toast.makeText(this, "Gagal memutar audio", Toast.LENGTH_SHORT).show();
-        }
+        Toast.makeText(this, "Tersimpan di: " + currentOutputFile.getName(), Toast.LENGTH_SHORT).show();
     }
 
     private void releaseRecorder() {
-        if (recorder != null) {
-            recorder.reset();
-            recorder.release();
-            recorder = null;
+        if (mediaRecorder != null) {
+            mediaRecorder.reset();
+            mediaRecorder.release();
+            mediaRecorder = null;
         }
-    }
-
-    private void stopPlayingIfNeeded() {
-        if (player != null) {
-            if (player.isPlaying()) {
-                player.stop();
-            }
-            player.release();
-            player = null;
-        }
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     @Override
@@ -251,13 +214,11 @@ public class MainActivity extends AppCompatActivity {
         if (isRecording) {
             stopRecording();
         }
-        stopPlayingIfNeeded();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         releaseRecorder();
-        stopPlayingIfNeeded();
     }
 }
