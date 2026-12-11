@@ -1,4 +1,4 @@
-package com.contoh.aplikasiku;
+package com.example;
 
 import android.graphics.Color;
             import android.os.Bundle;
@@ -36,4 +36,4 @@ root.addView(btnAction);
 
                     setContentView(root);
                 }
-            }
+            
