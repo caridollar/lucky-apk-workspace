@@ -36,4 +36,4 @@ root.addView(btnAction);
 
                     setContentView(root);
                 }
-            }
+            
