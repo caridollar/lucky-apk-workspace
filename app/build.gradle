@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.rahmat.catatan'
+    namespace 'com.rahmat.aplikasicatatan'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.rahmat.catatan"
+        applicationId "com.rahmat.aplikasicatatan"
         minSdk 24
         targetSdk 34
         versionCode 1

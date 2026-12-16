@@ -1,4 +1,4 @@
-package com.rahmat.catatan;
+package com.rahmat.aplikasicatatan;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -20,8 +20,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.ParcelFileDescriptor;
+import android.provider.CalendarContract;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.text.Editable;
@@ -52,6 +54,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -71,7 +74,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
 
     private static final String APP_NAME = "Catatan";
-    private static final int REQ_OPEN = 101, REQ_CREATE = 102;
+    private static final int REQ_OPEN = 101, REQ_CREATE = 102, REQ_SPEECH = 103;
 
     private static final String[] KATEGORI = {"Pribadi", "Sekolah", "Pekerjaan", "Ide", "Cerita", "Lainnya", "TXT"};
     private static final String[] GENRE = {"Novel", "Cerita pendek", "Cerpen remaja", "Cerita silat", "Kisah petualangan", "Cerita bebas"};
@@ -91,6 +94,8 @@ public class MainActivity extends Activity {
     private Consumer<Uri> pendingUri;
     private int bg, fg;
     private String filterCat = "Semua", noteQuery = "", lastSearch = "", lastFind = "";
+    private String undoText = null;
+    private int lastWc;
 
     // ===== State editor =====
     private EditText edTitle, edBody;
@@ -146,7 +151,7 @@ public class MainActivity extends Activity {
         dbFile = new File(getFilesDir(), "data_catatan.json");
         loadDb();
         initTts(prefs.getString("engine", null));
-        showMain();
+        if (!prefs.getString("pin", "").isEmpty()) showLock(); else showMain();
     }
 
     @Override protected void onPause() { flushEditor(); super.onPause(); }
@@ -164,6 +169,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_SPEECH) {
+            if (res == RESULT_OK && data != null && edBody != null) {
+                ArrayList<String> r = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (r != null && !r.isEmpty()) {
+                    int a = Math.max(edBody.getSelectionStart(), 0), b = Math.max(edBody.getSelectionEnd(), 0);
+                    edBody.getText().replace(Math.min(a, b), Math.max(a, b), r.get(0));
+                    say("Hasil dikte ditambahkan");
+                }
+            } else {
+                say("Dikte dibatalkan");
+            }
+            return;
+        }
         if ((req == REQ_OPEN || req == REQ_CREATE) && pendingUri != null) {
             Consumer<Uri> cb = pendingUri;
             pendingUri = null;
@@ -536,10 +554,18 @@ public class MainActivity extends Activity {
         LinearLayout l = newScreen(APP_NAME, null);
         String[] names = {"Catatan", "Novel dan Cerita", "File TXT", "PDF", "Konversi File", "Buku dan Dokumen",
                 "Pembaca Teks", "Template", "Pencarian", "Berbagi", "Cadangan dan Pemulihan", "Pengaturan",
-                "Bantuan", "Tentang Aplikasi"};
+                "Statistik", "Bantuan", "Tentang Aplikasi"};
         Runnable[] acts = {this::showNotes, this::showNovels, this::showTxt, this::showPdf, this::showConvert,
                 () -> showDocs(docRoot()), this::showReaderMenu, this::showTemplates, this::showSearch,
-                this::showShare, this::showBackup, this::showSettings, this::showHelp, this::showAbout};
+                this::showShare, this::showBackup, this::showSettings, this::showStats, this::showHelp, this::showAbout};
+        String lastId = prefs.getString("lastNote", "");
+        for (JSONObject n : activeNotes()) {
+            if (n.optString("id").equals(lastId)) {
+                String lt = n.optString("title");
+                btn(l, "Lanjutkan menulis: " + (lt.isEmpty() ? "Tanpa judul" : lt), () -> openNote(n, this::showMain));
+                break;
+            }
+        }
         for (int i = 0; i < names.length; i++) btn(l, names[i], acts[i]);
     }
 
@@ -601,6 +627,7 @@ public class MainActivity extends Activity {
     }
 
     private void openNote(JSONObject n, Runnable back) {
+        prefs.edit().putString("lastNote", n.optString("id")).apply();
         List<String> lb = new ArrayList<>();
         List<Runnable> ac = new ArrayList<>();
 
@@ -645,6 +672,42 @@ public class MainActivity extends Activity {
                 say("Nama diganti");
             }
         }));
+        lb.add("Simpan versi ke riwayat");
+        ac.add(() -> {
+            JSONArray h = n.optJSONArray("history");
+            if (h == null) { h = new JSONArray(); put(n, "history", h); }
+            JSONObject v = new JSONObject();
+            put(v, "time", now());
+            put(v, "body", edBody.getText().toString());
+            h.put(v);
+            while (h.length() > 10) h.remove(0);
+            saveDb();
+            say("Versi disimpan. Riwayat: " + h.length() + " versi");
+        });
+        lb.add("Lihat riwayat versi");
+        ac.add(() -> {
+            JSONArray h = n.optJSONArray("history");
+            if (h == null || h.length() == 0) { say("Belum ada riwayat versi"); return; }
+            String[] it = new String[h.length()];
+            for (int k = 0; k < it.length; k++) {
+                JSONObject v = h.optJSONObject(h.length() - 1 - k);
+                it[k] = fmt(v.optLong("time")) + ", " + countWords(v.optString("body")) + " kata";
+            }
+            choose("Riwayat versi", it, k -> confirm(
+                    "Kembalikan catatan ke versi ini? Teks sekarang bisa dibatalkan lewat menu Batalkan perubahan terakhir.",
+                    () -> {
+                        JSONObject v = h.optJSONObject(h.length() - 1 - k);
+                        undoText = edBody.getText().toString();
+                        edBody.setText(v.optString("body"));
+                        say("Versi dikembalikan");
+                    }));
+        });
+        lb.add("Duplikat catatan");
+        ac.add(() -> {
+            if (currentSave != null) { currentSave.run(); dirty = false; }
+            newNote(n.optString("title") + " salinan", n.optString("body"), n.optString("cat"));
+            say("Catatan diduplikat");
+        });
         lb.add("Hapus catatan");
         ac.add(() -> confirmDelete("Pindahkan catatan ini ke Sampah?", () -> {
             currentSave = null;
@@ -714,6 +777,7 @@ public class MainActivity extends Activity {
                             Runnable back, BiConsumer<String, String> saver, String[] xl, Runnable[] xa, String readKeyArg) {
         edScreenTitle = screenTitle; edTitleLabel = titleLabel; edTitleEditable = titleEditable;
         edBack = back; edSaver = saver; edExtraLabels = xl; edExtraActs = xa; edReadKey = readKeyArg;
+        undoText = null;
 
         Runnable leave = () -> {
             if (dirty && !prefs.getBoolean("autosave", true)) {
@@ -733,7 +797,12 @@ public class MainActivity extends Activity {
         edBody = field(l, "Isi tulisan", "Ketik di sini", body, true);
         styleEditor();
 
-        currentSave = () -> saver.accept(edTitle.getText().toString(), edBody.getText().toString());
+        lastWc = countWords(body);
+        currentSave = () -> {
+            String tt = edTitle.getText().toString(), bb = edBody.getText().toString();
+            saver.accept(tt, bb);
+            trackWords(countWords(bb));
+        };
         dirty = false;
         autosaveTask = () -> {
             if (dirty && currentSave != null) { currentSave.run(); dirty = false; }
@@ -779,7 +848,10 @@ public class MainActivity extends Activity {
     private void showEditorMenu() {
         String[] base = {"Salin", "Potong", "Tempel", "Pilih semua", "Cari kata", "Ganti kata",
                 "Hitung kata dan karakter", "Baca dengan suara", "Bagikan", "Simpan salinan sebagai file TXT",
-                "Buat PDF dari tulisan ini", "Tampilan teks"};
+                "Buat PDF dari tulisan ini", "Tampilan teks", "Dikte suara", "Sisipkan tanggal dan waktu",
+                "Ubah huruf besar atau kecil", "Rapikan teks", "Urutkan baris A sampai Z",
+                "Pergi ke nomor baris", "Batalkan perubahan terakhir", "Centang atau lepas centang baris ini",
+                "Tambah item daftar centang", "Hitung progres daftar centang", "Buat pengingat di kalender"};
         List<String> items = new ArrayList<>(Arrays.asList(base));
         items.addAll(Arrays.asList(edExtraLabels));
         choose("Menu editor", items.toArray(new String[0]), i -> {
@@ -842,7 +914,223 @@ public class MainActivity extends Activity {
                 case 9: saveText(title.isEmpty() ? "Catatan" : title, body); break;
                 case 10: pdfOptions(title, body); break;
                 case 11: showViewMenu(); break;
+                case 12: {
+                    Intent si = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    si.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    si.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID");
+                    si.putExtra(RecognizerIntent.EXTRA_PROMPT, "Silakan bicara");
+                    try { startActivityForResult(si, REQ_SPEECH); }
+                    catch (Exception e) { say("Fitur dikte tidak tersedia di HP ini"); }
+                    break;
+                }
+                case 13: {
+                    String ts = new SimpleDateFormat("dd MMMM yyyy, HH:mm", new Locale("id", "ID")).format(new Date());
+                    int a = Math.max(edBody.getSelectionStart(), 0), b = Math.max(edBody.getSelectionEnd(), 0);
+                    edBody.getText().replace(Math.min(a, b), Math.max(a, b), ts);
+                    say("Tanggal dan waktu disisipkan");
+                    break;
+                }
+                case 14:
+                    choose("Ubah huruf", new String[]{"HURUF BESAR", "huruf kecil", "Kapital Tiap Kata"}, k -> {
+                        if (k == 0) transformText(x -> x.toUpperCase(), "Diubah ke huruf besar");
+                        else if (k == 1) transformText(x -> x.toLowerCase(), "Diubah ke huruf kecil");
+                        else transformText(x -> titleCase(x), "Diubah ke kapital tiap kata");
+                    });
+                    break;
+                case 15:
+                    transformText(x -> x.replaceAll("[ \\t]+", " ").replaceAll(" ?\\n ?", "\n").replaceAll("\\n{3,}", "\n\n"),
+                            "Teks dirapikan");
+                    break;
+                case 16:
+                    transformText(x -> {
+                        List<String> ln = new ArrayList<>(Arrays.asList(x.split("\n", -1)));
+                        Collections.sort(ln, String.CASE_INSENSITIVE_ORDER);
+                        return String.join("\n", ln);
+                    }, "Baris diurutkan");
+                    break;
+                case 17:
+                    prompt("Nomor baris", "", sNo -> {
+                        try {
+                            int no = Integer.parseInt(sNo.trim());
+                            String[] ln = edBody.getText().toString().split("\n", -1);
+                            if (no < 1 || no > ln.length) { say("Baris tidak ada. Jumlah baris " + ln.length); return; }
+                            int off = 0;
+                            for (int k = 0; k < no - 1; k++) off += ln[k].length() + 1;
+                            edBody.requestFocus();
+                            edBody.setSelection(off);
+                            say("Baris " + no + ": " + (ln[no - 1].isEmpty() ? "kosong" : ln[no - 1]));
+                        } catch (Exception e) {
+                            say("Nomor tidak valid");
+                        }
+                    });
+                    break;
+                case 18:
+                    if (undoText == null) { say("Tidak ada perubahan untuk dibatalkan"); break; }
+                    edBody.setText(undoText);
+                    undoText = null;
+                    say("Perubahan terakhir dibatalkan");
+                    break;
+                case 19: {
+                    String all = edBody.getText().toString();
+                    int pos = Math.max(edBody.getSelectionStart(), 0);
+                    int ls = all.lastIndexOf('\n', pos - 1) + 1;
+                    int le = all.indexOf('\n', ls);
+                    if (le < 0) le = all.length();
+                    String line = all.substring(ls, le);
+                    String nl;
+                    String msg;
+                    if (line.startsWith("[ ] ")) { nl = "[x] " + line.substring(4); msg = "Item dicentang"; }
+                    else if (line.startsWith("[x] ") || line.startsWith("[X] ")) { nl = "[ ] " + line.substring(4); msg = "Centang dilepas"; }
+                    else { nl = "[ ] " + line; msg = "Baris dijadikan item daftar centang"; }
+                    undoText = all;
+                    edBody.getText().replace(ls, le, nl);
+                    say(msg);
+                    break;
+                }
+                case 20: {
+                    String all = edBody.getText().toString();
+                    int pos = Math.max(edBody.getSelectionStart(), 0);
+                    int ls = all.lastIndexOf('\n', pos - 1) + 1;
+                    int le = all.indexOf('\n', ls);
+                    if (le < 0) le = all.length();
+                    edBody.getText().insert(le, "\n[ ] ");
+                    edBody.requestFocus();
+                    edBody.setSelection(le + 5);
+                    say("Item baru ditambahkan");
+                    break;
+                }
+                case 21: {
+                    int done = 0, todo = 0;
+                    for (String ln : edBody.getText().toString().split("\n")) {
+                        if (ln.startsWith("[x] ") || ln.startsWith("[X] ")) done++;
+                        else if (ln.startsWith("[ ] ")) todo++;
+                    }
+                    if (done + todo == 0) say("Belum ada item daftar centang");
+                    else message("Progres", done + " dari " + (done + todo) + " item selesai.\nSisa " + todo + " item.");
+                    break;
+                }
+                case 22: {
+                    Intent ci = new Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI);
+                    ci.putExtra(CalendarContract.Events.TITLE, title.isEmpty() ? "Pengingat catatan" : title);
+                    ci.putExtra(CalendarContract.Events.DESCRIPTION, body.length() > 500 ? body.substring(0, 500) : body);
+                    try { startActivity(ci); } catch (Exception e) { say("Aplikasi kalender tidak tersedia"); }
+                }
+                    break;
                 default: break;
+            }
+        });
+    }
+
+    private void transformText(java.util.function.Function<String, String> f, String done) {
+        String all = edBody.getText().toString();
+        int s = edBody.getSelectionStart(), t = edBody.getSelectionEnd();
+        undoText = all;
+        if (s < 0 || s == t) {
+            edBody.setText(f.apply(all));
+        } else {
+            int a = Math.min(s, t), b = Math.max(s, t);
+            edBody.getText().replace(a, b, f.apply(all.substring(a, b)));
+        }
+        say(done + ". Untuk membatalkan, pilih Batalkan perubahan terakhir");
+    }
+
+    private String titleCase(String s) {
+        StringBuilder sb = new StringBuilder();
+        boolean up = true;
+        for (char c : s.toCharArray()) {
+            if (Character.isLetter(c)) {
+                sb.append(up ? Character.toUpperCase(c) : Character.toLowerCase(c));
+                up = false;
+            } else {
+                sb.append(c);
+                up = Character.isWhitespace(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private void trackWords(int wc) {
+        int d = wc - lastWc;
+        lastWc = wc;
+        if (d <= 0) return;
+        String day = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+        int total = prefs.getInt("words_" + day, 0) + d;
+        prefs.edit().putInt("words_" + day, total).apply();
+        int goal = prefs.getInt("goal", 0);
+        if (goal > 0 && total >= goal && !prefs.getBoolean("goal_" + day, false)) {
+            prefs.edit().putBoolean("goal_" + day, true).apply();
+            say("Target menulis harian tercapai: " + total + " kata");
+        }
+    }
+
+    private int wordsToday() {
+        return prefs.getInt("words_" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date()), 0);
+    }
+
+    private String hashPin(String pin) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(("catatan:" + pin).getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : d) sb.append(String.format("%02x", b & 0xff));
+            return sb.toString();
+        } catch (Exception e) {
+            return pin;
+        }
+    }
+
+    private void pinPrompt(String title, Consumer<String> ok) {
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText e = new EditText(this);
+        e.setHint(title);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        box.addView(e, mw());
+        new AlertDialog.Builder(this).setTitle(title).setView(box)
+                .setPositiveButton("OK", (d, w) -> ok.accept(e.getText().toString().trim()))
+                .setNegativeButton("Batal", null).show();
+    }
+
+    private void setNewPin() {
+        pinPrompt("PIN baru (minimal 4 angka)", p1 -> {
+            if (p1.length() < 4) { say("PIN minimal 4 angka"); return; }
+            pinPrompt("Ulangi PIN", p2 -> {
+                if (!p1.equals(p2)) { say("PIN tidak sama"); return; }
+                prefs.edit().putString("pin", hashPin(p1)).apply();
+                say("PIN aktif. Jangan lupa PIN ini, tidak ada cara memulihkannya selain menghapus data aplikasi");
+                showSettings();
+            });
+        });
+    }
+
+    private void pinMenu() {
+        String cur = prefs.getString("pin", "");
+        if (cur.isEmpty()) {
+            setNewPin();
+        } else {
+            choose("PIN aplikasi", new String[]{"Ubah PIN", "Matikan PIN"}, i ->
+                    pinPrompt("Masukkan PIN saat ini", p0 -> {
+                        if (!hashPin(p0).equals(cur)) { say("PIN salah"); return; }
+                        if (i == 1) {
+                            prefs.edit().remove("pin").apply();
+                            say("PIN dimatikan");
+                            showSettings();
+                        } else {
+                            setNewPin();
+                        }
+                    }));
+        }
+    }
+
+    private void showLock() {
+        LinearLayout l = newScreen(APP_NAME + " terkunci", null);
+        EditText e = field(l, "Masukkan PIN", "PIN", "", false);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        btn(l, "Buka", () -> {
+            if (hashPin(e.getText().toString().trim()).equals(prefs.getString("pin", ""))) {
+                showMain();
+            } else {
+                say("PIN salah");
+                e.setText("");
             }
         });
     }
@@ -878,6 +1166,7 @@ public class MainActivity extends Activity {
                     while (m.find()) c++;
                     if (c == 0) { say("Kata tidak ditemukan"); return; }
                     m.reset();
+                    undoText = src;
                     edBody.setText(m.replaceAll(Matcher.quoteReplacement(b.getText().toString())));
                     say(c + " kata diganti");
                 })
@@ -1686,6 +1975,7 @@ public class MainActivity extends Activity {
                 {"Catatan sekolah", "Sekolah", "Mata pelajaran:\nTanggal:\nTopik:\n\nCatatan penting:\n\nPekerjaan rumah:\n"},
                 {"Daftar tugas", "Pekerjaan", "Daftar tugas\n\n1. \n2. \n3. \n"},
                 {"Daftar belanja", "Pribadi", "Daftar belanja\n\n- \n- \n- \n"},
+                {"Daftar centang", "Pribadi", "Daftar centang\n\n[ ] \n[ ] \n[ ] \n"},
                 {"Jurnal", "Pribadi", today + "\n\nPerasaan hari ini:\n\nKejadian penting:\n\nPelajaran yang saya dapat:\n"},
                 {"Kerangka novel", "Cerita", "Judul:\nGenre:\nTokoh utama:\nTokoh pendukung:\nLatar tempat dan waktu:\nKonflik utama:\nGaris besar bab:\nBab 1:\nBab 2:\nBab 3:\nAkhir cerita:\n"},
                 {"Sinopsis", "Cerita", "Judul:\n\nPembuka:\n\nKonflik:\n\nPuncak cerita:\n\nPenutup:\n"},
@@ -1796,6 +2086,15 @@ public class MainActivity extends Activity {
                 catch (Exception e) { say("Gagal membuat cadangan"); }
             });
         });
+        btn(l, "Ekspor semua catatan ke satu file TXT", () -> {
+            StringBuilder sb = new StringBuilder();
+            for (JSONObject n : activeNotes()) {
+                sb.append(n.optString("title")).append("\n").append(fmt(n.optLong("modified"))).append("\n\n")
+                        .append(n.optString("body")).append("\n\n----------\n\n");
+            }
+            if (sb.length() == 0) { say("Belum ada catatan"); return; }
+            saveText("semua-catatan", sb.toString());
+        });
         btn(l, "Pulihkan dari cadangan", () -> confirm(
                 "Peringatan: memulihkan akan menimpa semua catatan dan novel yang ada sekarang. Lanjutkan?",
                 () -> pickOpen(new String[]{"*/*"}, u -> {
@@ -1856,6 +2155,17 @@ public class MainActivity extends Activity {
             prefs.edit().putBoolean("confirm", !conf).apply();
             showSettings();
         });
+        int goal = prefs.getInt("goal", 0);
+        btn(l, "Target menulis harian: " + (goal == 0 ? "Mati" : goal + " kata"), () -> {
+            int[] gl = {0, 100, 250, 500, 1000, 2000};
+            String[] gb = {"Mati", "100 kata", "250 kata", "500 kata", "1000 kata", "2000 kata"};
+            pick("Target menulis harian", gb, idx(gl, prefs.getInt("goal", 0)), i -> {
+                prefs.edit().putInt("goal", gl[i]).apply();
+                showSettings();
+            });
+        });
+        boolean hasPin = !prefs.getString("pin", "").isEmpty();
+        btn(l, "PIN aplikasi: " + (hasPin ? "Aktif" : "Mati"), this::pinMenu);
         l.addView(tv("Folder penyimpanan: penyimpanan internal aplikasi. Untuk menyimpan ke lokasi lain, gunakan menu Cadangan, ekspor TXT, atau PDF.", 16));
         l.addView(tv("Bahasa aplikasi: Indonesia.", 16));
     }
@@ -1863,35 +2173,26 @@ public class MainActivity extends Activity {
     // =====================================================================
     // Bantuan dan tentang
     // =====================================================================
-    private void showHelp() {
-        LinearLayout l = newScreen("Bantuan", this::showMain);
-        String[][] h = {
-                {"Catatan", "Buat, ubah, cari, beri kategori, tandai favorit, dan urutkan catatan. Catatan yang dihapus masuk ke Sampah dan bisa dipulihkan."},
-                {"Editor", "Tulisan tersimpan otomatis. Menu editor berisi salin, potong, tempel, pilih semua, cari kata, ganti kata, hitung kata, baca dengan suara, bagikan, simpan TXT, dan buat PDF."},
-                {"Novel dan Cerita", "Buat proyek novel dengan judul, penulis, sinopsis, genre, dan bab. Bab bisa dipindah urutannya. Novel bisa diekspor ke TXT atau PDF."},
-                {"File TXT", "Buat file TXT baru atau buka file TXT dari HP, lalu ubah dan simpan kembali."},
-                {"PDF", "Buka PDF untuk melihat halaman, atau buat PDF dari catatan, novel, dan file TXT dengan pilihan ukuran kertas, ukuran tulisan, dan orientasi."},
-                {"Konversi File", "Mengubah catatan, novel, atau TXT menjadi PDF atau TXT. File asli tidak dihapus."},
-                {"Buku dan Dokumen", "Simpan dokumen TXT dan PDF, buat folder, pindahkan, ganti nama, salin, bagikan, dan hapus."},
-                {"Pembaca Teks", "Membacakan tulisan dengan mesin suara di HP. Atur kecepatan dan tinggi suara, jeda, lanjutkan, dan hentikan. Posisi terakhir diingat."},
-                {"Template", "Contoh format untuk langsung mulai menulis."},
-                {"Pencarian", "Cari catatan, novel, bab, dan dokumen berdasarkan nama atau isi."},
-                {"Cadangan dan Pemulihan", "Simpan cadangan data ke lokasi pilihan dan pulihkan kembali. Pemulihan akan menimpa data saat ini."},
-                {"Pengaturan", "Tema, ukuran teks, jarak baris, suara, simpan otomatis, dan konfirmasi hapus."}
-        };
-        for (String[] x : h) {
-            TextView a = tv(x[0], 18);
-            a.setTypeface(null, Typeface.BOLD);
-            l.addView(a);
-            l.addView(tv(x[1], 16));
+    private void showStats() {
+        LinearLayout l = newScreen("Statistik", this::showMain);
+        int nc = 0, nw = 0, fav = 0, trash = 0;
+        for (int i = 0; i < notes.length(); i++) {
+            JSONObject n = notes.optJSONObject(i);
+            if (n == null) continue;
+            if (n.optBoolean("deleted")) { trash++; continue; }
+            nc++;
+            nw += countWords(n.optString("body"));
+            if (n.optBoolean("fav")) fav++;
         }
-        btn(l, "Kembali", this::showMain);
-    }
-
-    private void showAbout() {
-        LinearLayout l = newScreen("Tentang Aplikasi", this::showMain);
-        l.addView(tv(APP_NAME, 20));
-        l.addView(tv("Versi 1.0\nPengembang: Rahmat\nAplikasi catatan, novel, TXT, dan PDF yang ramah pembaca layar.", 16));
-        btn(l, "Kembali", this::showMain);
-    }
-}
+        int chap = 0, vw = 0;
+        for (int i = 0; i < novels.length(); i++) {
+            JSONObject nv = novels.optJSONObject(i);
+            if (nv == null) continue;
+            JSONArray c = nv.optJSONArray("chapters");
+            if (c != null) chap += c.length();
+            vw += novelWords(nv);
+        }
+        List<File> all = new ArrayList<>();
+        collectFiles(docRoot(), all);
+        l.addView(tv("Catatan: " + nc + " (" + nw + " kata)\nFavorit: " + fav + "\nDi Sampah: " + trash
+                + "\nNovel dan cerita: " + novels.length(
