@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.belajar'
+    namespace 'com.rahmat.aplikasicatatan'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.belajar1"
+        applicationId "com.rahmat.aplikasicatatan"
         minSdk 24
         targetSdk 34
         versionCode 1
