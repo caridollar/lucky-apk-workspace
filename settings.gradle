@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "sound bar"
+rootProject.name = "Dunia Kristal"
 include ':app'
