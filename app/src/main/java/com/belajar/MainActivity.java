@@ -1,113 +1,87 @@
 package com.belajar;
 
 import android.app.Activity;
-import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
-
-import java.io.IOException;
 
 public class MainActivity extends Activity {
 
     private MediaPlayer mediaPlayer;
     private int currentPlayingIndex = -1;
-    private final String[] audioFiles = {"v1.mp3", "v2.mp3", "v3.mp3", "v4.mp3"};
+    private final int[] audioResIds = {R.raw.v1, R.raw.v2, R.raw.v3, R.raw.v4};
+    private final String[] audioLabels = {"v1", "v2", "v3", "v4"};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
         LinearLayout rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
         rootLayout.setGravity(Gravity.CENTER);
         rootLayout.setBackgroundColor(Color.parseColor("#121212"));
-        rootLayout.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.MATCH_PARENT
-        ));
+        rootLayout.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
 
-        for (int i = 0; i < audioFiles.length; i++) {
+        for (int i = 0; i < audioResIds.length; i++) {
             final int index = i;
             Button btn = new Button(this);
-            btn.setText("Play " + audioFiles[i]);
+            btn.setText("Play " + audioLabels[i]);
             btn.setTextColor(Color.WHITE);
             btn.setTextSize(16f);
             btn.setAllCaps(false);
             btn.setBackground(createButtonBackground(Color.parseColor("#1E88E5")));
-
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    dpToPx(220),
-                    dpToPx(56)
-            );
-            if (i < audioFiles.length - 1) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dpToPx(220), dpToPx(56));
+            if (i < audioResIds.length - 1) {
                 params.bottomMargin = dpToPx(16);
             }
             btn.setLayoutParams(params);
-
             btn.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    toggleAudio(index, btn);
+                    toggleAudio(index);
                 }
             });
-
             rootLayout.addView(btn);
         }
 
         setContentView(rootLayout);
     }
 
-    private void toggleAudio(int index, Button clickedButton) {
+    private void toggleAudio(int index) {
         if (currentPlayingIndex == index && mediaPlayer != null && mediaPlayer.isPlaying()) {
             stopAudio();
             return;
         }
-
         stopAudio();
-
-        try {
-            AssetFileDescriptor afd = getAssets().openFd(audioFiles[index]);
-            mediaPlayer = new MediaPlayer();
-            mediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-            afd.close();
-
-            mediaPlayer.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-                @Override
-                public void onPrepared(MediaPlayer mp) {
-                    mp.start();
-                    currentPlayingIndex = index;
-                    refreshButtonStates();
-                }
-            });
-
-            mediaPlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                @Override
-                public void onCompletion(MediaPlayer mp) {
-                    stopAudio();
-                }
-            });
-
-            mediaPlayer.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                @Override
-                public boolean onError(MediaPlayer mp, int what, int extra) {
-                    Toast.makeText(MainActivity.this, "Gagal memutar " + audioFiles[index], Toast.LENGTH_SHORT).show();
-                    stopAudio();
-                    return true;
-                }
-            });
-
-            mediaPlayer.prepareAsync();
-        } catch (IOException e) {
-            Toast.makeText(this, "File tidak ditemukan di assets: " + audioFiles[index], Toast.LENGTH_SHORT).show();
-            stopAudio();
+        MediaPlayer mp = MediaPlayer.create(this, audioResIds[index]);
+        if (mp == null) {
+            Toast.makeText(this, "Gagal memuat res/raw/" + audioLabels[index], Toast.LENGTH_SHORT).show();
+            return;
         }
+        mediaPlayer = mp;
+        currentPlayingIndex = index;
+        refreshButtonStates();
+        mediaPlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override
+            public void onCompletion(MediaPlayer completedMp) {
+                stopAudio();
+            }
+        });
+        mediaPlayer.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer errMp, int what, int extra) {
+                Toast.makeText(MainActivity.this, "Gagal memutar " + audioLabels[index], Toast.LENGTH_SHORT).show();
+                stopAudio();
+                return true;
+            }
+        });
+        mediaPlayer.start();
     }
 
     private void stopAudio() {
@@ -118,7 +92,6 @@ public class MainActivity extends Activity {
                 }
             } catch (IllegalStateException ignored) {
             }
-            mediaPlayer.reset();
             mediaPlayer.release();
             mediaPlayer = null;
         }
@@ -127,7 +100,15 @@ public class MainActivity extends Activity {
     }
 
     private void refreshButtonStates() {
-        View root = ((LinearLayout) ((android.view.ViewGroup) findViewById(android.R.id.content)).getChildAt(0));
+        View content = findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup contentGroup = (ViewGroup) content;
+        if (contentGroup.getChildCount() == 0) {
+            return;
+        }
+        View root = contentGroup.getChildAt(0);
         if (!(root instanceof LinearLayout)) {
             return;
         }
@@ -137,10 +118,10 @@ public class MainActivity extends Activity {
             if (child instanceof Button) {
                 Button btn = (Button) child;
                 if (i == currentPlayingIndex) {
-                    btn.setText("Stop " + audioFiles[i]);
+                    btn.setText("Stop " + audioLabels[i]);
                     btn.setBackground(createButtonBackground(Color.parseColor("#E53935")));
                 } else {
-                    btn.setText("Play " + audioFiles[i]);
+                    btn.setText("Play " + audioLabels[i]);
                     btn.setBackground(createButtonBackground(Color.parseColor("#1E88E5")));
                 }
             }
