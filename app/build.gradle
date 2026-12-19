@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.rahmat.duniakristal'
+    namespace 'com.belajar'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.rahmat.duniakristal"
+        applicationId "com.soundbar"
         minSdk 24
         targetSdk 34
         versionCode 1
