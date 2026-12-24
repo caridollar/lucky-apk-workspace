@@ -1,4 +1,4 @@
-package com.belajar;
+package com.contoh.aplikasiku;
 
 import android.graphics.Color;
             import android.os.Bundle;
