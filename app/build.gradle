@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'com.contoh.aplikasiku'
+    namespace 'com.cerdascermat'
     compileSdk 34
 
     defaultConfig {
