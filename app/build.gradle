@@ -3,15 +3,15 @@ plugins {
 }
 
 android {
-    namespace 'com.cerdascermat'
+    namespace 'com.jam'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.lucky.cwrdascermat"
+        applicationId "com.lucky.jambicara"
         minSdk 24
         targetSdk 34
         versionCode 1
-        versionName "com.blajar.123"
+        versionName "com.jambicara.123"
     }
 
     buildTypes {
