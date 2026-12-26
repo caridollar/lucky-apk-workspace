@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'com.cerdascermat'
+    namespace 'com.teks'
     compileSdk 34
 
     defaultConfig {
