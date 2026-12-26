@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'com.teks'
+    namespace 'com.pemutarmusik'
     compileSdk 34
 
     defaultConfig {
@@ -11,7 +11,7 @@ android {
         minSdk 24
         targetSdk 34
         versionCode 1
-        versionName "1.0.0"
+        versionName "20"
     }
 
     buildTypes {
