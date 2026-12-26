@@ -3,15 +3,15 @@ plugins {
 }
 
 android {
-    namespace 'com.pemutarmusik'
+    namespace 'com.cerdascermat'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.lucky.pemutarmusikonli.m3w3"
+        applicationId "com.lucky.cwrdascermat"
         minSdk 24
         targetSdk 34
         versionCode 1
-        versionName "com.music.123"
+        versionName "com.blajar.123"
     }
 
     buildTypes {
