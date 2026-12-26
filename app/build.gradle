@@ -7,11 +7,11 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.lucky.aplikasiku"
+        applicationId "com.lucky.pemutarmusikonli.m3w3"
         minSdk 24
         targetSdk 34
         versionCode 1
-        versionName "20"
+        versionName "com.music.123"
     }
 
     buildTypes {
