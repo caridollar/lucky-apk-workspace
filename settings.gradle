@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "jam bicara"
+rootProject.name = "Alquran digital"
 include ':app'
