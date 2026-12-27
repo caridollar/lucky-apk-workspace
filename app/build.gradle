@@ -11,7 +11,7 @@ android {
         minSdk 24
         targetSdk 34
         versionCode 1
-        versionName "com.jambicara.2"
+        versionName ".jam.12"
     }
 
     buildTypes {
