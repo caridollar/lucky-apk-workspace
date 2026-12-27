@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'com.jam'
+    namespace 'com.ubah'
     compileSdk 34
 
     defaultConfig {
@@ -11,7 +11,7 @@ android {
         minSdk 24
         targetSdk 34
         versionCode 1
-        versionName "com.jambicara.1"
+        versionName "com.ubahteks.1"
     }
 
     buildTypes {
